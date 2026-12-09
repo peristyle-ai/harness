@@ -904,6 +904,21 @@
       const text = input.value.trim();
       if (!text && pendingFiles.length === 0) return;
       const attachments = [];
+      // 2026-12-09: a REFUSED attachment must be visible.
+      //
+      // The old code did `catch (e) { console.error('upload failed', e); }`
+      // and carried on: the message went out with the text and the
+      // files that had succeeded, the refused file was gone, and the
+      // operator was told nothing.  Two uploads were lost this way --
+      // both markdown files, both on a turn where the operator was
+      // handing the agent something to read.  The message arrived
+      // looking complete; the file did not.
+      //
+      // So: if any upload failed, say which file and why, keep the
+      // files pending so the operator can send it again, and DO NOT
+      // send the message.  A message that arrives without its
+      // attachment is worse than one that does not arrive.
+      let uploadFailed = false;
       for (const f of pendingFiles) {
         try {
           const fd = new FormData();
@@ -912,8 +927,26 @@
           if (ur.ok) {
             const ud = await ur.json();
             attachments.push({url: ud.url, filename: ud.filename, content_type: ud.content_type, size: ud.size});
+          } else {
+            uploadFailed = true;
+            let why = ('HTTP ' + ur.status);
+            try { const j = await ur.json(); if (j && j.error) why = j.error; } catch (e) {}
+            alert('Attachment not sent: ' + f.filename + '\n\n' + why +
+                  '\n\nThe message was not sent. Fix the file and try again, ' +
+                  'or remove it to send the message on its own.');
           }
-        } catch (e) { console.error('upload failed', e); }
+        } catch (e) {
+          uploadFailed = true;
+          alert('Attachment not sent: ' + f.filename + '\n\n' + (e && e.message ? e.message : String(e)) +
+                '\n\nThe message was not sent. Fix the file and try again, ' +
+                'or remove it to send the message on its own.');
+        }
+      }
+      if (uploadFailed) {
+        // The files stay pending: the operator can pick a different
+        // file, or remove the refused one and send the text alone.
+        renderPending();
+        return;
       }
       // 2026-10-25 (per the operator): sending while a turn is ALREADY running
       // STEERS that turn instead of starting a second one. The server

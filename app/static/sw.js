@@ -23,7 +23,7 @@
 // names they claimed separately (harness-v12, v13, v14) are gone, because
 // two changes that land on the same cache name would mean the second one
 // never reaches an installed PWA, and a batch is a single re-precache.
-const CACHE_NAME = 'harness-v15';
+const CACHE_NAME = 'harness-v16';
 const PRECACHE = [
   '/',
   '/static/app.css',
