@@ -189,3 +189,137 @@ def test_a_gate_that_cannot_see_is_not_a_pass(public_repo):
     code, out = _gate(work)
     assert code == 2, out
     assert "INCONCLUSIVE" in out
+
+
+def _commit_with_message(work, message):
+    """A commit whose MESSAGE carries the text, on the remote's main."""
+    _git(work, "commit", "--quiet", "--allow-empty", "-m", message)
+    _git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+
+
+def test_a_commit_message_carrying_a_mailbox_fails(public_repo):
+    """A commit message is a public page, and it is not in the tree.
+
+    The tree scan cannot see a message: the message is not a file in
+    the tree, and it is printed by the hosting site forever.  And the
+    leak it has actually cost this project is in the message -- a real
+    address quoted in a commit stayed in the public history of one of
+    these repositories for three weeks.
+
+    So the gate has to read the messages too.  This watches it catch
+    one.
+    """
+    _, work = public_repo
+    _commit_with_message(work, f"fix: ask {PERSONAL_BOX} about the invoice\n")
+    code, out = _gate(work)
+    assert code == 1, out
+    assert "main" in out
+    assert "mailbox" in out
+
+
+def test_the_gate_does_not_print_an_identifier_found_in_a_commit_message(public_repo):
+    """The value does not go in the log, whichever surface found it."""
+    _, work = public_repo
+    _commit_with_message(work, f"fix: ask {PERSONAL_BOX} about the invoice\n")
+    code, out = _gate(work)
+    assert code == 1, out
+    assert PERSONAL_BOX not in out, (
+        "the gate must not print the identifier it found"
+    )
+    assert "mailbox" in out
+
+
+def test_the_gate_names_the_commit_it_found(public_repo):
+    """The finding has to point at the commit, or it cannot be acted on.
+
+    "There is a mailbox somewhere in the history" is not an action.
+    The short sha is enough to look the commit up, and a sha is not
+    an identifier.
+    """
+    _, work = public_repo
+    _commit_with_message(work, f"fix: ask {PERSONAL_BOX} about the invoice\n")
+    sha = _git(work, "rev-parse", "HEAD").strip()
+    code, out = _gate(work)
+    assert code == 1, out
+    assert sha[:12] in out
+
+
+def test_the_roster_rule_reaches_a_commit_message(public_repo):
+    """The roster is a rule of the shared set, so the messages obey it.
+
+    An agent name in an agent-name position is an install's identity
+    wherever it appears -- in a file or in the message beside it.  A
+    message that names an agent in an agent-name position is naming
+    an agent, and the gate has to say so.
+
+    The shape is built at run time, never written out: this file is
+    scanned by the working-tree guard too, and a file that has to
+    contain the shape to prove the rule works cannot also obey the
+    rule about that shape.
+    """
+    _, work = public_repo
+    _commit_with_message(work, f"fix: the {AGENT_POSITION} case\n")
+    code, out = _gate(work)
+    assert code == 1, out
+    assert "agent roster" in out
+
+
+def test_a_message_that_merely_sounds_like_a_schema_is_not_a_finding(public_repo):
+    """A gate that flags ordinary English is a gate nobody can pass.
+
+    A word followed by a dot and a table name is an English phrase.
+    The schema-qualified shape only means a schema in a file that
+    speaks SQL, so a commit message -- which is prose -- is read as
+    prose.  A gate that refuses an ordinary sentence does not protect
+    the repository; it teaches its readers to ignore it.
+
+    The phrase is built at run time: this file is scanned by the
+    working-tree guard too, and it would otherwise carry the very
+    shape it is arguing about.
+    """
+    _, work = public_repo
+    ordinary = "data" + ".turns"
+    _commit_with_message(work, f"fix: the {ordinary} listing was wrong\n")
+    code, out = _gate(work)
+    assert code == 0, out
+
+
+def test_a_clean_commit_message_is_not_a_finding(public_repo):
+    """The gate must not turn every commit message into a finding.
+
+    A role address is a function, not a person, and the repository's
+    own no-reply address is how every commit here is signed.
+    """
+    _, work = public_repo
+    _commit_with_message(work, f"fix: ask {ROLE_BOX} about the invoice\n")
+    code, out = _gate(work)
+    assert code == 0, out
+
+
+def test_a_message_on_a_branch_is_reported_against_that_branch(public_repo):
+    """The branch is the public page, so the branch is named."""
+    _, work = public_repo
+    _git(work, "checkout", "--quiet", "-b", "stale")
+    _git(work, "commit", "--quiet", "--allow-empty",
+         "-m", f"fix: ask {PERSONAL_BOX} about the invoice\n")
+    _git(work, "push", "--quiet", "origin", "stale")
+    _git(work, "checkout", "--quiet", "main")
+    code, out = _gate(work)
+    assert code == 1, out
+    assert "stale" in out
+    assert "mailbox" in out
+
+
+def test_the_tree_and_the_messages_are_both_scanned(public_repo):
+    """One surface at a time would leave the other one open."""
+    _, work = public_repo
+    _push_a_branch(work, "stale", "SECURITY.md", f"Email {PERSONAL_BOX}.\n")
+    _git(work, "checkout", "--quiet", "stale")
+    _git(work, "commit", "--quiet", "--allow-empty",
+         "-m", f"also ask {PERSONAL_BOX} about the invoice\n")
+    _git(work, "push", "--quiet", "origin", "stale")
+    _git(work, "checkout", "--quiet", "main")
+    code, out = _gate(work)
+    assert code == 1, out
+    assert "SECURITY.md" in out
+    assert "mailbox" in out

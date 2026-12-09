@@ -1,1 +1,1 @@
-fix(safety): the setuid guard must refuse the privileged modes, and only those
+fix(gates): the public-branch gate must read commit messages

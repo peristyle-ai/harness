@@ -32,6 +32,21 @@ tree, not only the application: a README, a workflow, a test fixture
 and a pull-request body are all public, and every one of them has
 carried an install's details in this repository.
 
+AND EVERY COMMIT MESSAGE ON EVERY BRANCH
+-----------------------------------------
+A commit message is a public page too, and it is not in the tree: the
+tree says what the code says, and the message says what the person
+who wrote it said.  The hosting site prints it, indexes it and keeps
+it forever, and a squash-merge inherits the pull request's message
+into the mainline's history -- so a name or an address quoted once
+survives the branch that carried it.
+
+That is not a hypothesis.  A real email address quoted in a commit
+message stayed in the public history of one of this project's
+repositories for three weeks, and this gate could not see it: it read
+trees.  The rules are the same rules (``scripts/identifier_rules.py``)
+and the value is still never printed.
+
 WHAT IT DOES NOT SCAN
 ---------------------
 The pull-request refs (``refs/pull/*/head``).  GitHub keeps those
@@ -71,6 +86,11 @@ TRACKING_REF = "refs/remotes/{remote}/{name}"
 
 # The namespace the pull-request refs live in, locally.
 PULL_REF = "refs/pull/{number}/head"
+
+# The path a commit message is read under.  It is not a file, and it
+# has no suffix: the rules that only apply to a file that speaks SQL
+# do not apply to it.
+COMMIT_MESSAGE_PATH = "commit-message"
 
 
 class CannotSee(Exception):
@@ -195,6 +215,52 @@ def scan_tree(repo: Path, ref: str) -> list[tuple[str, str]]:
     return findings
 
 
+def commit_messages(repo: Path, ref: str) -> list[tuple[str, str]]:
+    """Every (sha, message) in one ref's history.
+
+    The message is the whole body -- the subject and everything under
+    it -- because a leak can sit in either.  Git hands them over
+    newest first, and every commit that carries the text is reported:
+    the one to rewrite is the oldest, and the report names every one
+    of them so that rewriting it is a decision, not a guess.
+    """
+    out = _require(repo, "log", "--format=%H%x00%B%x00", ref)
+    messages: list[tuple[str, str]] = []
+    fields = out.split("\0")
+    for sha, body in zip(fields[0::2], fields[1::2]):
+        sha = sha.strip()
+        if not sha:
+            continue
+        messages.append((sha, body))
+    return messages
+
+
+def scan_commit_messages(repo: Path, ref: str) -> list[tuple[str, str]]:
+    """Every (sha, rule) in one ref's commit messages.
+
+    The VALUE is deliberately not carried out of this function, for
+    the same reason the tree scan does not carry it: what a gate
+    prints is public, and the value is the thing being kept out of
+    the public repository.
+
+    A commit message is PROSE, and it is read as prose: the
+    schema-qualified shape is only a schema in a file that speaks SQL,
+    because in English a word followed by a dot and a table name is an
+    ordinary phrase.  A gate that flags ordinary English is a gate
+    nobody can pass, and a gate nobody can pass does not protect
+    anything.
+
+    The agent-name positions that are unambiguous in any language --
+    an ``agent_name=`` assignment and an ``"agent":`` mapping -- still
+    apply, because those shapes are never English.
+    """
+    findings: list[tuple[str, str]] = []
+    for sha, message in commit_messages(repo, ref):
+        for rule, _detail in rules.find_offenders(message, path=COMMIT_MESSAGE_PATH):
+            findings.append((sha, rule))
+    return findings
+
+
 def pull_refs(repo: Path) -> list[str]:
     """Every pull-request head ref this clone has."""
     out = _git(repo, "for-each-ref", "--format=%(refname)", "refs/pull/")
@@ -229,12 +295,16 @@ def main(argv: list[str] | None = None) -> int:
                 scratch_refs.append(ref)
             for path, rule in scan_tree(repo, ref):
                 findings.append((name, path, rule))
+            for sha, rule in scan_commit_messages(repo, ref):
+                findings.append((name, f"commit {sha[:12]}", rule))
 
         if args.include_pull_refs:
             for ref in pull_refs(repo):
                 name = ref.rsplit("/", 2)[-2]
                 for path, rule in scan_tree(repo, ref):
                     findings.append((name, path, rule))
+                for sha, rule in scan_commit_messages(repo, ref):
+                    findings.append((name, f"commit {sha[:12]}", rule))
     except CannotSee as exc:
         print(f"INCONCLUSIVE -- {exc}")
         return 2
