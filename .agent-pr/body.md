@@ -1,26 +1,41 @@
-The branch gate reads trees.  It did not read commit messages, and a
-commit message is a public page: the hosting site prints it, indexes
-it and keeps it forever, and a squash-merge carries the pull
-request's message into the mainline's history -- so a name or an
-address quoted once survives the branch that carried it.
+The chat client uploaded each pending file and, on failure, did this:
 
-That is not a hypothesis.  A real email address quoted in a commit
-message stayed in the public history of one of this project's
-repositories for three weeks, and this gate could not see it.
+    } catch (e) { console.error('upload failed', e); }
 
-The gate now reads every commit message on every branch the remote
-advertises, applies the same rules from `scripts/identifier_rules.py`,
-and reports the branch, the commit and the rule -- never the value,
-for the same reason the tree scan does not: a CI log on a public
-repository is public, indexed and immutable, and it outlives the
-branch that carried the identifier.
+and then carried on.  The message was sent with the text and whatever
+attachments had succeeded; the refused file was gone, and the operator
+was told nothing.
 
-A commit message is read as PROSE.  The schema-qualified shape is
-only a schema in a file that speaks SQL, because in English a word
-followed by a dot and a table name is an ordinary phrase; a gate that
-flags ordinary English is a gate nobody can pass.  The agent-name
-positions that are unambiguous in any language -- an `agent_name=`
-assignment and an `"agent":` mapping -- still apply.
+That is the worst failure an attachment can have.  The operator picks
+a document, the server refuses it with a 415 and a list of the types
+it accepts, and the client throws that list into the console where
+nobody reads it.  The message goes out looking complete.  The agent
+is handed a conversation with no file in it.
 
-`tests/test_check_public_refs.py` -- 7 new cases, 5 of which fail
-against the old gate, so the hole is proven rather than asserted.
+It is not hypothetical.  This repository's own chat has lost two
+uploads this way, both markdown files, both on a turn where the
+operator was handing the agent something to read.
+
+Two fixes:
+
+  1. The client must NOT send the message when an upload failed.  It
+     names the refused file and the reason, keeps the files pending
+     so the operator can send them again, and stops.  A message that
+     arrives without its attachment is worse than one that does not
+     arrive.
+
+  2. The server accepts a plain-text document (`text/markdown` and
+     `text/plain`), and the file picker offers exactly what the
+     server accepts.  A markdown file is what an operator reaches for
+     when handing an agent something to read.
+
+SVG is still refused: it is a script payload.  A served text file is
+forced to a download, so a document cannot execute in the browser
+either.
+
+`app/static/sw.js` -- the cache name moves to `harness-v16`, because
+the service worker is cache-first and a changed static bundle that
+keeps its cache name never reaches an installed page.
+
+`tests/test_upload_failure_is_visible.py` -- 6 cases, 5 of which fail
+against the old code.

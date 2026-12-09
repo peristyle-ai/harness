@@ -1,1 +1,1 @@
-fix(gates): the public-branch gate must read commit messages
+fix(chat): a refused attachment must be visible, and must not be lost

@@ -55,6 +55,15 @@ _ALLOWED_MIME = frozenset({
     # OOXML / ODF
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.oasis.opendocument.text",
+    # Plain text documents (added 2026-12-09): a markdown or text file
+    # is what an operator reaches for when handing an agent something
+    # to read.  Refusing it lost uploads SILENTLY: the client threw
+    # the refusal into the console and sent the message without the
+    # file, so the operator's message arrived with nothing attached.
+    # The served copy of a text file is forced to a download by the
+    # serve route, so a document cannot execute in the browser.
+    "text/markdown",
+    "text/plain",
 })
 _MIME_TO_EXT = {
     "image/jpeg": "jpg",
@@ -69,6 +78,9 @@ _MIME_TO_EXT = {
     "text/html": "html",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/vnd.oasis.opendocument.text": "odt",
+    # plain text documents (added 2026-12-09)
+    "text/markdown": "md",
+    "text/plain": "txt",
 }
 
 # Phase 15 (2026-10-18): broader extension allowlist for the
