@@ -39,7 +39,7 @@ import re
 import signal
 import subprocess
 
-from ..text import nul_safe
+from ..text import NUL, nul_safe
 import threading
 import time
 from pathlib import Path
@@ -228,6 +228,20 @@ async def run(args: dict, ctx) -> dict:
         timeout_s = MAX_TIMEOUT_S
     confirm = bool(args.get("confirm", False))
 
+    # A NUL byte cannot cross execve: subprocess.run raises
+    # ValueError("embedded null byte") from the shell launch. Validate
+    # the command first and return the same structured error the cwd
+    # checks use, so a bad command is a tool error and not a traceback.
+    if NUL in command:
+        msg = "command contains a NUL byte"
+        exec_audit_log(
+            command=command, cwd=cwd_arg,
+            user_id=ctx.user_id, conversation_id=str(ctx.conversation_id),
+            outcome="error", duration_ms=int((time.monotonic() - t0) * 1000),
+            error=msg,
+        )
+        return {"ok": False, "error": msg}
+
     # 0. Protected files (2026-10-23). The reverie turn sets
     #    ctx.protected_paths to the identity files that may only be
     #    edited with the user's explicit permission (SOUL.md).
@@ -388,6 +402,17 @@ async def run(args: dict, ctx) -> dict:
         }
     except FileNotFoundError as e:
         msg = f"cwd doesn't exist: {e}"
+        exec_audit_log(
+            command=command, cwd=str(cwd_path),
+            user_id=ctx.user_id, conversation_id=str(ctx.conversation_id),
+            outcome="error", duration_ms=int((time.monotonic() - t0) * 1000),
+            error=msg,
+        )
+        return {"ok": False, "error": msg}
+    except ValueError as e:
+        # Belt-and-braces for the launch path: no input may make the
+        # tool raise instead of returning the error shape.
+        msg = f"command could not be run: {e}"
         exec_audit_log(
             command=command, cwd=str(cwd_path),
             user_id=ctx.user_id, conversation_id=str(ctx.conversation_id),
