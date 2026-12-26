@@ -274,6 +274,7 @@ _NUDGE_MESSAGE = (
     "any tool."
 )
 _MAX_NUDGES = 4
+_MAX_TRUNCATION_RESUMES = 5
 
 # Phase 15.6 (2026-10-18): _CLAIM_RE catches prose-only side-effect
 # claims that the original _NARRATE_RE missed. The model was writing
@@ -358,6 +359,7 @@ _END_ITERATION_CAP = "iteration_cap"    # the loop ran out of iterations
 _END_WALL_CLOCK_CAP = "wall_clock_cap"  # the turn hit the wall-clock cap
 _END_FINAL_ANSWER = "final_answer"      # the model produced an answer
 _END_NO_ANSWER = "no_answer"            # the model ended with no answer
+_END_OUTPUT_LIMIT = "output_limit"      # the provider cut the answer off
 _END_UNFULFILLED_PROMISE = "unfulfilled_promise"  # the model ended on a promise
 # Phase 15.12 (2026-11-02): the turn ended under the WRAP-UP notice --
 # the context budget ran low, the model was told to wrap up, and it did.
@@ -673,7 +675,9 @@ class AgentLoop:
         return ""
 
     @staticmethod
-    def _thinking_text(response: Any, limit: int = 4000) -> str:
+    def _thinking_text(
+        response: Any, limit: int = 4000, *, keep_tail: bool = False
+    ) -> str:
         """The model's thinking blocks as plain text, bounded.
 
         The adapters that speak the Anthropic extended-thinking spec
@@ -694,6 +698,8 @@ class AgentLoop:
             parts.append(str(t).strip())
         text = "\n\n".join(p for p in parts if p)
         if len(text) > limit:
+            if keep_tail and limit > 0:
+                return "[... truncated]\n" + text[-limit:].lstrip()
             text = text[:limit].rstrip() + "\n[... truncated]"
         return text
 
@@ -1138,6 +1144,7 @@ class AgentLoop:
         # made while the turn is running. The end-of-turn diagnostic
         # needs the real count, so keep it (2026-10-27).
         llm_calls = 0
+        truncation_resumes = 0
         # Phase 16.5: set True once the assistant turn is persisted on the
         # clean path. The finally block below reads it to decide whether to
         # write a partial turn. It was referenced but NEVER assigned, so
@@ -1496,6 +1503,33 @@ class AgentLoop:
                                 _END_CONTEXT_WRAPUP if wrap_up
                                 else _END_FINAL_ANSWER
                             )
+                    elif response.finish_reason == "length":
+                        # The provider cut off the response. Keep the latest
+                        # progress and leave the ordinary nudge budget intact.
+                        if (
+                            truncation_resumes < _MAX_TRUNCATION_RESUMES
+                            and tool_iters + 1 < max_iters
+                        ):
+                            truncation_resumes += 1
+                            resume = (
+                                "Your last response was cut off at the output limit. "
+                                "Continue where you stopped. Make the next tool call "
+                                "or give the user a concise answer."
+                            )
+                            thinking = self._thinking_text(response, keep_tail=True)
+                            if thinking:
+                                resume += "\n\nHere is where you left off.\n" + thinking
+                            iter_record["_truncation_resume"] = True
+                            emission_iters.append(iter_record)
+                            messages.append(Message(role="user", content=resume))
+                            yield {"type": "nudge", "iter": tool_iters}
+                            tool_iters += 1
+                            continue
+                        end_reason = _END_OUTPUT_LIMIT
+                        final_text = (
+                            "The model was cut off at the output limit before it "
+                            "could answer. You can resume this work in the next turn."
+                        )
                     else:
                         # CASE B (2026-10-27): the model ended the turn
                         # with no text and no tool call. The minimax

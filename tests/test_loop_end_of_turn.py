@@ -298,3 +298,48 @@ def test_the_nudge_cannot_loop_forever():
     """A model that only ever reasons must still end the turn."""
     final_text, _ = _run_turn([_thinking_only_response()], max_iters=500)
     assert "ended this turn without an answer" in final_text, final_text
+
+
+def _cut_off_response(thinking: str = "The next file is example.py."):
+    return LLMResponse(
+        finish_reason="length",
+        thinking_blocks=[{"type": "thinking", "thinking": thinking}],
+    )
+
+
+def test_output_limit_resume_carries_the_latest_progress(monkeypatch):
+    prompts = []
+    complete = FakeAdapter.complete
+
+    def record(self, messages, **kwargs):
+        prompts.append(messages[-1].content)
+        return complete(self, messages, **kwargs)
+
+    monkeypatch.setattr(FakeAdapter, "complete", record)
+    progress = "Earlier work. " * 500 + "Next, check line 43."
+    text, _ = _run_turn([_cut_off_response(progress), _final_answer_response()])
+    assert text == "DONE."
+    assert len(prompts) == 2
+    assert "cut off at the output limit" in prompts[1]
+    assert "Next, check line 43." in prompts[1]
+    assert len(prompts[1]) < len(progress)
+
+
+def test_output_limit_resumes_do_not_spend_the_no_answer_nudges():
+    responses = (
+        [_cut_off_response()] * 5
+        + [_thinking_only_response()] * _MAX_NUDGES
+        + [_final_answer_response()]
+    )
+    text, _ = _run_turn(responses, max_iters=500)
+    assert text == "DONE."
+
+
+def test_output_limit_exhaustion_names_the_cutoff_even_on_the_last_iteration():
+    for max_iters in (1, 500):
+        text, memory = _run_turn([_cut_off_response()], max_iters=max_iters)
+        assert "output limit" in text
+        assert "resum" in text
+        assert "iteration cap" not in text
+        assert "ended this turn without an answer" not in text
+        assert memory.assistant_texts == [text]
